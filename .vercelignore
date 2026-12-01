@@ -1,0 +1,7 @@
+# Never publish data or tooling on the public site
+seed/
+supabase/
+scripts/
+test/
+README.md
+.env*

@@ -1,0 +1,14 @@
+{
+  "name": "oceanpick-cash-availability",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Oceanpick Cash availability — expected receipts, fixed and supplier payments, daily cash balance. Static front end + Vercel functions + Supabase.",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "seed-sql": "node scripts/build-seed-sql.js",
+    "check": "node scripts/check.js"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "2.45.4"
+  }
+}
