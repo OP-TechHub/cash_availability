@@ -55,7 +55,7 @@
 
   // Columns each table holds (Supabase columns = these; updated_by / updated_at are set by the server there).
   const SCHEMA = {
-    settings: ['id', 'company', 'period_start', 'period_end', 'opening_balance', 'opening_as_at', 'fx_lkr', 'pay_lag_days', 'fixed_confirmed', 'fixed_confirmed_by', 'fixed_confirmed_at', 'require_fixed_first', 'payables_as_at', 'payables_note', 'extra_pay_dates', 'fixed_horizon_days'],
+    settings: ['id', 'company', 'period_start', 'period_end', 'opening_balance', 'opening_as_at', 'opening_note', 'fx_lkr', 'pay_lag_days', 'fixed_confirmed', 'fixed_confirmed_by', 'fixed_confirmed_at', 'require_fixed_first', 'payables_as_at', 'payables_note', 'extra_pay_dates', 'fixed_horizon_days'],
     departments: ['id', 'name', 'sort'],
     lines: ['id', 'name', 'department_id', 'sort'],
     dept_access: ['id', 'pages', 'actions'],
@@ -163,16 +163,21 @@
     (S.receipts || []).filter(r => r.included !== false && isISO(r.rdate)).forEach(r => add(addDays(r.rdate, lag), 'receipt', r));
     (st.extra_pay_dates || []).forEach(d => add(d, 'extra'));
     (S.payments || []).forEach(p => add(p.pay_date, 'other'));
-    return [...m.values()].sort((a, b) => a.date < b.date ? -1 : 1).map(r => ({ date: r.date, kind: r.kinds.has('receipt') ? 'receipt' : r.kinds.has('extra') ? 'extra' : 'other', receipts: r.receipts }));
+    const ps = projStart(st); const paid = new Set((S.payments || []).filter(p => +p.amount_usd).map(p => p.pay_date));
+    return [...m.values()].filter(r => r.date >= ps || paid.has(r.date)).sort((a, b) => a.date < b.date ? -1 : 1).map(r => ({ date: r.date, kind: r.kinds.has('receipt') ? 'receipt' : r.kinds.has('extra') ? 'extra' : 'other', receipts: r.receipts, past: r.date < ps }));
   }
+  // the projection starts the day after the bank balance date (or on the period start, whichever is later):
+  // receipts and payments dated on or before the balance date are taken as already in the opening balance
+  function projStart(st) { st = st || {}; const a = isISO(st.opening_as_at) ? addDays(st.opening_as_at, 1) : null; return a && a > st.period_start ? a : st.period_start; }
   function compute(S) {
-    const st = S.settings || {}; const days = rangeDays(st.period_start, st.period_end);
-    const inP = d => isISO(d) && d >= st.period_start && d <= st.period_end;
-    const recBy = {}, fixBy = {}, payBy = {}; const out = { recOut: [], fixOut: [], fixMissing: [], fixLater: [], payOut: [] };
+    const st = S.settings || {}; const ps = projStart(st); const days = rangeDays(ps, st.period_end);
+    const inP = d => isISO(d) && d >= ps && d <= st.period_end;
+    const before = d => isISO(d) && d >= st.period_start && d < ps;   // in the period, on or before the balance date
+    const recBy = {}, fixBy = {}, payBy = {}; const out = { recOut: [], fixOut: [], fixMissing: [], fixLater: [], payOut: [], recBefore: [], fixBefore: [], payBefore: [] };
     const FC = fixedCutoff(st, S.today);
-    (S.receipts || []).forEach(r => { if (r.included === false) return; const u = usdOf(r.amount, r.currency, st); if (inP(r.rdate)) recBy[r.rdate] = (recBy[r.rdate] || 0) + u; else out.recOut.push({ ...r, usd: u }); });
-    (S.fixed || []).forEach(f => { const u = usdOf(f.amount, f.currency, st); if (!(+f.amount)) { out.fixMissing.push(f); if (!isISO(f.fdate)) return; } if (inP(f.fdate)) { if (FC && f.fdate > FC.cut) { if (u) out.fixLater.push({ ...f, usd: u }); return; } fixBy[f.fdate] = (fixBy[f.fdate] || 0) + u; } else if (u) out.fixOut.push({ ...f, usd: u }); });
-    (S.payments || []).forEach(p => { const u = +p.amount_usd || 0; if (!u) return; if (inP(p.pay_date)) payBy[p.pay_date] = (payBy[p.pay_date] || 0) + u; else out.payOut.push(p); });
+    (S.receipts || []).forEach(r => { if (r.included === false) return; const u = usdOf(r.amount, r.currency, st); if (inP(r.rdate)) recBy[r.rdate] = (recBy[r.rdate] || 0) + u; else if (before(r.rdate)) out.recBefore.push({ ...r, usd: u }); else out.recOut.push({ ...r, usd: u }); });
+    (S.fixed || []).forEach(f => { const u = usdOf(f.amount, f.currency, st); if (!(+f.amount)) { out.fixMissing.push(f); if (!isISO(f.fdate)) return; } if (inP(f.fdate)) { if (FC && f.fdate > FC.cut) { if (u) out.fixLater.push({ ...f, usd: u }); return; } fixBy[f.fdate] = (fixBy[f.fdate] || 0) + u; } else if (before(f.fdate)) { if (u) out.fixBefore.push({ ...f, usd: u }); } else if (u) out.fixOut.push({ ...f, usd: u }); });
+    (S.payments || []).forEach(p => { const u = +p.amount_usd || 0; if (!u) return; if (inP(p.pay_date)) payBy[p.pay_date] = (payBy[p.pay_date] || 0) + u; else if (before(p.pay_date)) out.payBefore.push(p); else out.payOut.push(p); });
     const rows = []; let bal = +st.opening_balance || 0;
     days.forEach(d => { const o = bal, r = recBy[d] || 0, f = fixBy[d] || 0, p = payBy[d] || 0; bal = o + r - f - p; rows.push({ d, open: o, rec: r, fix: f, pay: p, tot: f + p, net: r - f - p, close: bal }); });
     // available to pay on a day = lowest closing balance from that day to the period end
@@ -181,16 +186,17 @@
     const T = { opening: +st.opening_balance || 0, rec: 0, fix: 0, pay: 0 }; rows.forEach(r => { T.rec += r.rec; T.fix += r.fix; T.pay += r.pay; });
     T.closing = rows.length ? rows[rows.length - 1].close : T.opening; T.low = low ? low.close : T.opening; T.lowDate = low ? low.d : null;
     T.fixCut = FC ? FC.cut : null; T.fixDays = FC ? FC.days : 0; T.fixLater = out.fixLater.reduce((a, f) => a + f.usd, 0);
+    T.start = ps; T.asAt = isISO(st.opening_as_at) ? st.opening_as_at : null;
     T.negDays = rows.filter(r => r.close < -0.005).length; T.firstNeg = (rows.find(r => r.close < -0.005) || {}).d || null;
     const pre = rows.filter(r => r.rec > 0).map(r => ({ d: r.d, asAt: addDays(r.d, -1), before: r.open, rec: r.rec, after: r.open + r.rec }));
-    const availOn = d => { const r = rows.find(x => x.d >= d); return r ? r.avail : null; };
+    const availOn = d => { if (!isISO(d) || d < ps) return null; const r = rows.find(x => x.d >= d); return r ? r.avail : null; };
     return { rows, T, pre, out, availOn, rowMap: Object.fromEntries(rows.map(r => [r.d, r])) };
   }
 
   // what makes up one day of the balance: receipts, fixed payments and supplier payments on that date
   // (counted = in the balance; receipts unticked and fixed payments beyond the window are listed but not counted)
   function dayItems(S, d, C) {
-    const st = S.settings || {}; const FC = fixedCutoff(st, S.today); const inP = d >= st.period_start && d <= st.period_end; const CC = C || compute(S);
+    const st = S.settings || {}; const FC = fixedCutoff(st, S.today); const inP = d >= projStart(st) && d <= st.period_end; const CC = C || compute(S);
     const receipts = (S.receipts || []).filter(r => r.rdate === d).map(r => ({ ...r, usd: usdOf(r.amount, r.currency, st), counted: inP && r.included !== false }));
     const fixed = (S.fixed || []).filter(f => f.fdate === d).map(f => ({ ...f, usd: usdOf(f.amount, f.currency, st), counted: inP && !(FC && d > FC.cut) }));
     const payments = (S.payments || []).filter(p => p.pay_date === d && +p.amount_usd).map(p => { const sp = (S.supMap || {})[p.supplier_id] || {}; return { ...p, usd: +p.amount_usd, name: sp.name || p.supplier_id, line_id: sp.line_id || null, dept: supplierDept(sp, S.lineMap) }; });
@@ -198,6 +204,17 @@
     return { d, row: CC.rowMap[d] || null, cut: FC ? FC.cut : null, receipts, fixed, payments, tot: { rec: sumC(receipts), fix: sumC(fixed), pay: payments.reduce((t, x) => t + x.usd, 0) } };
   }
   const movementDays = C => C.rows.filter(r => r.rec > 0.004 || r.tot > 0.004).map(r => r.d);
+
+  // the fixed payments counted in the balance between two dates (inclusive; clipped to the period and the
+  // fixed-payment window), grouped by category, largest first — the breakdown behind a fixed-payments figure
+  function fixedBreakdown(S, from, to) {
+    const st = S.settings || {}; const FC = fixedCutoff(st, S.today);
+    const ps = projStart(st); const lo = from && from > ps ? from : ps; let hi = to && to < st.period_end ? to : st.period_end; if (FC && FC.cut < hi) hi = FC.cut;
+    const lines = (S.fixed || []).filter(f => isISO(f.fdate) && f.fdate >= lo && f.fdate <= hi && +f.amount).map(f => ({ ...f, usd: usdOf(f.amount, f.currency, st) })).filter(f => f.usd);
+    const by = {}; lines.forEach(f => { const k = (f.category || '').trim() || 'Other'; if (!by[k]) by[k] = { category: k, lines: [], usd: 0 }; by[k].lines.push(f); by[k].usd += f.usd; });
+    const cats = Object.values(by).sort((a, b) => b.usd - a.usd); cats.forEach(c => c.lines.sort((a, b) => b.usd - a.usd || (a.fdate < b.fdate ? -1 : 1)));
+    return { from: lo, to: hi, lines, cats, total: lines.reduce((t, f) => t + f.usd, 0), cut: FC ? FC.cut : null, window: !!FC && FC.cut <= hi };
+  }
   function supplierSummary(S) {
     const planned = {}, plannedIn = {}; const st = S.settings || {};
     (S.payments || []).forEach(p => { planned[p.supplier_id] = (planned[p.supplier_id] || 0) + (+p.amount_usd || 0); if (isISO(p.pay_date) && p.pay_date >= st.period_start && p.pay_date <= st.period_end) plannedIn[p.supplier_id] = (plannedIn[p.supplier_id] || 0) + (+p.amount_usd || 0); });
@@ -432,6 +449,41 @@
   // One row per month: a month / month-start date, component columns (term loan capital / interest / charges,
   // import principal / interest …), a TOTAL column; a TOTAL row ends it. Components are grouped by their header:
   // "term" → term loan, "import" → import loans, anything else → the loan.
+  // the Payment Planner's "Bank status" workbook: every account's cash book (BC) and bank statement balance and the
+  // funds on hold, by currency. The file keeps formulas without saved results, so totals are worked out from the rows.
+  function parseBankStatus(XLSX, wb) {
+    const res = { asAt: null, rate: null, accounts: [], warnings: [], sheet: null, tot: null };
+    const MONS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+    const text = wb.SheetNames.map(n => sheetRows(XLSX, wb.Sheets[n]).slice(0, 15).flat().filter(v => typeof v === 'string').join(' \n ')).join(' \n ');
+    const md = text.match(/\bas at\s+(\d{1,2})[-\s\/]([A-Za-z]{3})[A-Za-z]*[-\s\/,]+(\d{4})/i) || text.match(/\bas at\s+(\d{4})-(\d{2})-(\d{2})/i);
+    if (md) { if (/^\d{4}$/.test(md[1])) res.asAt = md[1] + '-' + md[2] + '-' + md[3]; else if (MONS[md[2].toLowerCase()]) res.asAt = md[3] + '-' + String(MONS[md[2].toLowerCase()]).padStart(2, '0') + '-' + String(+md[1]).padStart(2, '0'); }
+    const mr = text.match(/LKR at\s*([\d,]+(?:\.\d+)?)/i); if (mr) res.rate = parseNum(mr[1]);
+    const name = wb.SheetNames.find(n => /bank status/i.test(n)) || wb.SheetNames[0]; res.sheet = name;
+    const R = sheetRows(XLSX, wb.Sheets[name]); let cur = null, col = null;
+    const numv = v => typeof v === 'number' ? v : (v == null || v === '' ? null : parseNum(v));
+    for (const row0 of R) {
+      const row = row0 || []; const a = norm(row[0]);
+      const sec = a.match(/^(lkr|usd) accounts/); if (sec) { cur = sec[1].toUpperCase(); col = null; continue; }
+      const hdr = row.map(norm); const ci = f => hdr.findIndex(f);
+      if (ci(x => /^cash book actual/.test(x)) >= 0) { col = { bank: ci(x => x === 'bank'), acct: ci(x => x === 'account'), bc: ci(x => /^bc account/.test(x)), book: ci(x => /^cash book actual/.test(x)), stmt: ci(x => /^bank actual/.test(x)), hold: ci(x => /^on hold/.test(x)), asat: ci(x => /^statement balance as at/.test(x)), status: ci(x => x === 'status'), note: ci(x => x === 'note') }; continue; }
+      if (!cur || !col) continue;
+      if (/^total/.test(a)) { col = null; continue; }
+      const acct = String(row[col.acct] ?? '').trim(), bc = String(row[col.bc] ?? '').trim(); if (!acct && !bc) continue;
+      const book = numv(row[col.book]), stmt = col.stmt >= 0 ? numv(row[col.stmt]) : null, hold = col.hold >= 0 ? numv(row[col.hold]) || 0 : 0;
+      if (book == null && stmt == null) continue;
+      const sa = col.asat >= 0 ? row[col.asat] : null;
+      res.accounts.push({ currency: cur, bank: String(row[col.bank] ?? '').trim(), account: acct, bc, book: book || 0, stmt, hold, stmt_as_at: typeof sa === 'number' ? excelSerialToISO(sa) : String(sa ?? '').trim(), status: col.status >= 0 ? String(row[col.status] ?? '').trim() : '', note: col.note >= 0 ? String(row[col.note] ?? '').trim() : '' });
+    }
+    if (!res.accounts.length) { res.warnings.push('No bank accounts found — this does not look like a Bank status workbook.'); return res; }
+    if (!res.asAt) res.warnings.push('The "as at" date was not found in the file — set it before saving.');
+    const rate = res.rate || null; const usd = (v, c) => c === 'USD' ? v : rate ? v / rate : 0;
+    const t = { bookActual: 0, bankActual: 0, hold: 0, byCur: {} };
+    res.accounts.forEach(x => { x.book_usd = usd(x.book, x.currency); x.stmt_usd = x.stmt == null ? null : usd(x.stmt, x.currency); x.hold_usd = usd(x.hold, x.currency);
+      t.bookActual += x.book_usd; t.bankActual += x.stmt_usd || 0; t.hold += x.hold_usd; const b = t.byCur[x.currency] = t.byCur[x.currency] || { n: 0, book: 0, stmt: 0, hold: 0 }; b.n++; b.book += x.book; b.stmt += x.stmt || 0; b.hold += x.hold; });
+    t.bookAvail = t.bookActual - t.hold; t.bankAvail = t.bankActual - t.hold; res.tot = t;
+    if (!rate && res.accounts.some(x => x.currency !== 'USD')) res.warnings.push('The LKR rate was not found in the file.');
+    return res;
+  }
   function parseLoanSchedule(XLSX, wb) {
     const res = { rows: [], lender: null, title: null, sheet: null, groups: [], parts: [], warnings: [], check: null };
     for (const name of wb.SheetNames) {
@@ -486,7 +538,7 @@
   function pick(table, row) { const cols = SCHEMA[table]; const o = {}; cols.forEach(c => { if (row[c] !== undefined) o[c] = row[c]; }); return o; }
 
   return { PAGES, ACTIONS, LEVELS, GUEST, DEFAULT_DEPARTMENTS, DEFAULT_ACCESS, NEW_DEPT_ACCESS, FIXED_CATEGORIES, CONFIDENCE, CURRENCIES, SCHEMA, AGE_BANDS,
-    isISO, addDays, localToday, fixedCutoff, daysBetween, rangeDays, fmtDate, dow, monthsInRange, dayInMonth, excelSerialToISO, toDate, fromDate,
+    isISO, addDays, localToday, fixedCutoff, fixedBreakdown, projStart, parseBankStatus, daysBetween, rangeDays, fmtDate, dow, monthsInRange, dayInMonth, excelSerialToISO, toDate, fromDate,
     r2, usdOf, fmt, parseNum, isAdmin, deptOf, level, canView, canEdit, can, supplierDept, fixedLock, planBlock, fixedBlock, fixedPaid,
     indexState, payRounds, compute, dayItems, movementDays, supplierSummary, parsePayables, planImport, planDivisions, parseTiming, parseFixedList, planFixedImport, fixedSupplierMatch, parseLoanSchedule, planLoanImport, QUARTER_MONTHS, uid, pick, slug, norm };
 });

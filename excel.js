@@ -32,9 +32,9 @@
     [12, 24, 30, 12, 9, 14, 14, 12, 18].forEach((w, i) => { rc.getColumn(i + 1).width = w; }); rc.views = [{ state: 'frozen', ySplit: 4 }];
 
     // ---- Fixed Payments
+    const fixedOut = (S.fixed || []).filter(f => L.isISO(f.fdate) && (f.fdate < st.period_start || f.fdate > st.period_end));
     title(fx, 'Fixed Payments (USD)', 'Picked by Finance first. Blue cells are inputs; yellow = date or amount still needed. ' + (st.fixed_confirmed ? 'Confirmed by Finance.' : 'Not confirmed yet.') + (fixedOut.length ? ' ' + fixedOut.length + ' lines dated outside the period (e.g. later loan instalments) are not listed.' : ''));
     head(fx, 4, ['Date', 'Category', 'Description', 'Currency', 'Amount', 'Amount (USD)', 'Note', 'Counted']);
-    const fixedOut = (S.fixed || []).filter(f => L.isISO(f.fdate) && (f.fdate < st.period_start || f.fdate > st.period_end));
     const fixed = [...(S.fixed || [])].filter(f => !fixedOut.includes(f)).sort((a, b) => (a.fdate || '9') < (b.fdate || '9') ? -1 : 1);
     const fxEnd = 4 + Math.max(fixed.length, 1);
     fixed.forEach((f, i) => { const R = 5 + i; const row = fx.getRow(R);
@@ -78,13 +78,13 @@
     fl.views = [{ state: 'frozen', xSplit: 5, ySplit: 3 }]; fl.autoFilter = { from: { row: 3, column: 1 }, to: { row: flEnd, column: cA + 5 } };
 
     // ---- Daily Cash Balance
-    const days = L.rangeDays(st.period_start, st.period_end); const D1 = 10, DL = D1 + days.length - 1; const preDays = new Set(C.pre.map(p => p.asAt));
-    title(dcb, `Daily Cash Balance — ${L.fmtDate(st.period_start, true)} to ${L.fmtDate(st.period_end, true)} (USD)`, 'Opening bank balance + Receipts (Expected Receipts) − Fixed Payments due up to the date in C3 − Planned supplier payments (Flat list date columns). Enter the opening balance in C4.');
+    const days = C.rows.map(r => r.d); const D1 = 10, DL = D1 + days.length - 1; const preDays = new Set(C.pre.map(p => p.asAt));
+    title(dcb, `Daily Cash Balance — ${L.fmtDate(C.T.start || st.period_start, true)} to ${L.fmtDate(st.period_end, true)} (USD)`, 'Opening bank balance + Receipts (Expected Receipts) − Fixed Payments due up to the date in C3 − Planned supplier payments (Flat list date columns). Enter the opening balance in C4.');
     dcb.getCell('A3').value = C.T.fixCut ? 'Fixed payments counted up to (next ' + C.T.fixDays + ' days)' : 'Fixed payments counted up to';
     dcb.getCell('C3').value = dt(C.T.fixCut || st.period_end); dcb.getCell('C3').numFmt = DATE; inp(dcb.getCell('C3'));
-    [['A4', 'Opening bank balance (USD)'], ['A5', 'Period start'], ['A6', 'Period end'], ['A7', 'LKR per USD'], ['E3', 'Supplier payments not scheduled in period'], ['E4', 'Lowest closing balance'], ['E5', 'Date of lowest balance'], ['E6', 'Receipts not scheduled in period'], ['E7', 'Fixed payments not counted (later, or outside the period)']].forEach(([a, t]) => { dcb.getCell(a).value = t; });
+    [['A4', C.T.asAt ? 'Opening bank balance (USD) as at ' + L.fmtDate(C.T.asAt, true) : 'Opening bank balance (USD)'], ['A5', C.T.start !== st.period_start ? 'Projection starts (day after the balance date)' : 'Period start'], ['A6', 'Period end'], ['A7', 'LKR per USD'], ['E3', 'Supplier payments not scheduled in period'], ['E4', 'Lowest closing balance'], ['E5', 'Date of lowest balance'], ['E6', 'Receipts not scheduled in period'], ['E7', 'Fixed payments not counted (later, or outside the period)']].forEach(([a, t]) => { dcb.getCell(a).value = t; });
     dcb.getCell('C4').value = +st.opening_balance || 0; inp(dcb.getCell('C4')); dcb.getCell('C4').numFmt = MONEY;
-    dcb.getCell('C5').value = dt(st.period_start); dcb.getCell('C5').numFmt = DATE; inp(dcb.getCell('C5'));
+    dcb.getCell('C5').value = dt(C.T.start || st.period_start); dcb.getCell('C5').numFmt = DATE; inp(dcb.getCell('C5'));
     dcb.getCell('C6').value = { formula: `MAX(A${D1}:A${DL})` }; dcb.getCell('C6').numFmt = DATE;
     dcb.getCell('C7').value = +st.fx_lkr || 0; inp(dcb.getCell('C7')); dcb.getCell('C7').numFmt = '0.00';
     dcb.getCell('H3').value = { formula: `'Flat list'!${colL(cPl)}${TR}-F${DL + 1}` };

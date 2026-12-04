@@ -56,6 +56,7 @@ create table if not exists cash_availability.settings (
   company text,
   period_start date not null, period_end date not null check (period_end >= period_start),
   opening_balance numeric(16,2) not null default 0, opening_as_at date,
+  opening_note text,                                            -- where the opening balance came from (bank status file, or entered by hand)
   fx_lkr numeric(12,4) not null default 330 check (fx_lkr > 0),
   pay_lag_days int not null default 2 check (pay_lag_days between 0 and 60),
   fixed_confirmed boolean not null default false, fixed_confirmed_by uuid, fixed_confirmed_at timestamptz,
@@ -65,6 +66,7 @@ create table if not exists cash_availability.settings (
   fixed_horizon_days int not null default 30 check (fixed_horizon_days between 0 and 400),   -- count fixed payments due in the next N days (0 = whole period)
   updated_by uuid, updated_at timestamptz not null default now());
 alter table cash_availability.settings add column if not exists fixed_horizon_days int not null default 30;
+alter table cash_availability.settings add column if not exists opening_note text;
 
 create table if not exists cash_availability.suppliers (
   id text primary key,                                   -- BC vendor no. (or MAN-… for an added payee)
@@ -232,8 +234,8 @@ begin
     new.fixed_confirmed_by := old.fixed_confirmed_by; new.fixed_confirmed_at := old.fixed_confirmed_at;
   end if;
   if auth.uid() is null or cash_availability.app_is_admin() then return new; end if;   -- SQL editor / service role / admin
-  if (new.period_start, new.period_end, new.opening_balance, new.opening_as_at, new.fx_lkr, new.pay_lag_days, new.require_fixed_first, new.extra_pay_dates, new.company, new.fixed_horizon_days)
-     is distinct from (old.period_start, old.period_end, old.opening_balance, old.opening_as_at, old.fx_lkr, old.pay_lag_days, old.require_fixed_first, old.extra_pay_dates, old.company, old.fixed_horizon_days)
+  if (new.period_start, new.period_end, new.opening_balance, new.opening_as_at, new.opening_note, new.fx_lkr, new.pay_lag_days, new.require_fixed_first, new.extra_pay_dates, new.company, new.fixed_horizon_days)
+     is distinct from (old.period_start, old.period_end, old.opening_balance, old.opening_as_at, old.opening_note, old.fx_lkr, old.pay_lag_days, old.require_fixed_first, old.extra_pay_dates, old.company, old.fixed_horizon_days)
      and not cash_availability.app_can('period') then
     raise exception 'You may not change the period, opening balance or FX rate' using errcode = '42501';
   end if;

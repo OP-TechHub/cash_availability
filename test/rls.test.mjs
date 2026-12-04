@@ -45,6 +45,8 @@ r = await as('com', pay('VNLO-000011', '2026-12-17', 2500)); ok(r.ok, 'Commercia
 r = await as('fin', pay('VNLO-000145', '2026-12-17', 700)); ok(r.ok, 'Finance plans any line (all_lines)');
 r = await as('sc', `update settings set opening_balance = 999 where id = 'main'`); ok(r.ok && r.n === 0, 'Supply chain cannot change settings (0 rows)');
 r = await as('comper', `update settings set opening_balance = 1234 where id = 'main'`); ok(r.ok && r.n === 1, 'User with period action (override) changes opening balance');
+r = await as('sc', `update settings set opening_note = 'x' where id = 'main'`); ok(r.ok && r.n === 0, 'Supply chain cannot change the opening balance note');
+r = await as('comper', `update settings set opening_balance = 47005.69, opening_as_at = '2026-12-03', opening_note = 'Cash book available · Bank_status.xlsx' where id = 'main'`); ok(r.ok && r.n === 1, 'User with period action sets the opening balance from a bank status file');
 r = await as('comper', `update settings set fixed_confirmed = false where id = 'main'`); ok(!r.ok, 'Period action alone cannot reopen fixed payments (' + (r.err || '') + ')');
 r = await as('comper', `update settings set fixed_confirmed_by = '${U.comper}' where id = 'main'`); r = await as('admin', `select fixed_confirmed_by::text by from settings`); ok(r.rows[0].by === U.fin, 'confirmed-by cannot be forged');
 r = await as('com', `insert into receipts (id, rdate, amount) values ('rX', '2026-12-20', 10000)`); ok(r.ok, 'Commercial adds a receipt');
@@ -65,7 +67,8 @@ r = await as('sc', `insert into suppliers (id, name, line_id, manual, total_usd)
 r = await as('sc', `insert into suppliers (id, name, line_id, department_id, manual, total_usd) values ('MAN-3', 'Y', 'processing-packing-freight-ice', 'supply_chain', true, 800)`); ok(r.ok, 'Supply chain adds its own payee on any line when it is the responsible division');
 r = await as('sc', `insert into suppliers (id, name, line_id, department_id, manual, total_usd) values ('MAN-4', 'Z', 'oxygen-other-direct-costs', 'commercial', true, 800)`); ok(!r.ok, 'Supply chain cannot add a payee for another division');
 r = await as('sc', pay('VNLO-000145', '2026-12-17', 300)); ok(r.ok, 'Brown & Company (G&A, Division Supply Chain in the book) is planned by Supply chain');
-r = await as('sc', pay('VNACC-000002', '2026-12-17', 300)); ok(!r.ok, 'Monaro (G&A, Division Finance) is not planned by Supply chain');
+r = await as('sc', pay('VNLO-000006', '2026-12-17', 300)); ok(!r.ok, 'Ceylon Fresh Seafood (Division Commercial) is not planned by Supply chain');
+r = await as('sc', pay('VNACC-000002', '2026-12-17', 300)); ok(r.ok, 'Monaro (moved from Finance to Supply chain on 1 Dec) is planned by Supply chain');
 r = await as('sc', pay('VNACC-000027', '2026-12-17', 300)); ok(!r.ok, 'HO Rent (Supply chain, paid through Fixed payments) cannot be planned on Supplier payments');
 r = await as('admin', `update fixed_master set supplier_id = null where id = 'fx-h-o-rent-mhm-safeer'`); ok(r.ok && r.n === 1, 'Admin unlinks the HO rent fixed payment');
 r = await as('sc', pay('VNACC-000027', '2026-12-17', 300)); ok(r.ok, 'Unlinked, HO Rent is planned by Supply chain again');

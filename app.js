@@ -109,7 +109,7 @@
     return html`<div class="scrim" onClick=${e => { if (e.target.classList.contains('scrim')) onClose(); }}><div class=${'dialog' + (wide ? ' wide' : '')} role="dialog" aria-label=${title}>
       <div class="dlg-head"><h3>${title}</h3><button class="icon" onClick=${onClose} aria-label="Close">✕</button></div><div class="dlg-body">${children}</div></div></div>`;
   }
-  const Tile = ({ label, value, sub, tone, op }) => html`<div class=${'tile ' + (tone || '')}><div class="t-label">${op ? html`<span class="op">${op}</span>` : ''}${label}</div><div class="t-val">${value}</div>${sub ? html`<div class="t-sub">${sub}</div>` : ''}</div>`;
+  const Tile = ({ label, value, sub, tone, op, onClick, hint }) => html`<div class=${'tile ' + (tone || '') + (onClick ? ' click' : '')} onClick=${onClick} title=${hint || ''} role=${onClick ? 'button' : null} tabindex=${onClick ? 0 : null} onKeyDown=${onClick ? e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } } : null}><div class="t-label">${op ? html`<span class="op">${op}</span>` : ''}${label}</div><div class="t-val">${value}</div>${sub ? html`<div class="t-sub">${sub}</div>` : ''}</div>`;
   const Pill = ({ k, children }) => html`<span class=${'pill ' + (k || '')}>${children}</span>`;
   const usd = n => 'USD ' + fmt(n);
   function Section({ title, sub, actions, children, id }) { return html`<section class="card" id=${id}><div class="sec-head"><div><h2>${title}</h2>${sub ? html`<p class="sub">${sub}</p>` : ''}</div>${actions ? html`<div class="sec-act">${actions}</div>` : ''}</div>${children}</section>`; }
@@ -117,15 +117,17 @@
   function ConfirmHost() { useG(); if (!G.confirm) return null; const c = G.confirm; const close = () => { G.confirm = null; emit(); }; return html`<${Dialog} title="Please confirm" onClose=${close}><p>${c.text}</p><div class="row-end"><button class="btn" onClick=${close}>Cancel</button><button class="btn primary" onClick=${() => { close(); c.onYes(); }}>Yes, go ahead</button></div><//>`; }
 
   // ------------------------------------------------------------------ chart
-  function BalanceChart({ rows, low, onPick }) {
+  function BalanceChart({ rows, low, onPick, base }) {
     const ref = useRef(null); const [w, setW] = useState(720); const [hv, setHv] = useState(-1);
     useEffect(() => { const el = ref.current; if (!el) return; const ro = new ResizeObserver(() => setW(el.clientWidth || 720)); ro.observe(el); return () => ro.disconnect(); }, []);
     if (!rows.length) return html`<div class="empty">Set the period to see the balance.</div>`;
     const H = 260, padL = w < 520 ? 44 : 64, padR = 14, padT = 18, padB = 30; const iw = Math.max(10, w - padL - padR), ih = H - padT - padB;
-    const vals = rows.map(r => r.close).concat(rows.map(r => r.open)); let max = Math.max(0, ...vals), min = Math.min(0, ...vals); if (max === min) max = min + 1;
+    const bmap = base && base.length ? Object.fromEntries(base.map(b => [b.d, b.close])) : null; const bOk = bmap && rows.every(r => bmap[r.d] != null);
+    const vals = rows.map(r => r.close).concat(rows.map(r => r.open)).concat(bOk ? rows.map(r => bmap[r.d]) : []); let max = Math.max(0, ...vals), min = Math.min(0, ...vals); if (max === min) max = min + 1;
     const step = niceStep((max - min) / 4); max = Math.ceil(max / step) * step; min = Math.floor(min / step) * step;
     const x = i => padL + (rows.length === 1 ? iw / 2 : i * iw / (rows.length - 1)); const y = v => padT + (max - v) * ih / (max - min);
     let d = ''; rows.forEach((r, i) => { d += (i ? ' L' : 'M') + x(i).toFixed(1) + ' ' + y(r.close).toFixed(1); if (i < rows.length - 1) d += ' L' + x(i + 1).toFixed(1) + ' ' + y(r.close).toFixed(1); });
+    let db = ''; if (bOk) rows.forEach((r, i) => { const v = bmap[r.d]; db += (i ? ' L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1); if (i < rows.length - 1) db += ' L' + x(i + 1).toFixed(1) + ' ' + y(v).toFixed(1); });
     const area = d + ' L' + x(rows.length - 1).toFixed(1) + ' ' + y(0).toFixed(1) + ' L' + x(0).toFixed(1) + ' ' + y(0).toFixed(1) + ' Z';
     const ticks = []; for (let v = min; v <= max + 1e-6; v += step) ticks.push(v);
     const li = rows.findIndex(r => r.d === low); const months = []; rows.forEach((r, i) => { if (i === 0 || r.d.slice(8) === '01') months.push(i); });
@@ -133,13 +135,13 @@
     return html`<div class="fig" ref=${ref}><svg width=${w} height=${H} role="img" aria-label="Daily closing cash balance">
       ${ticks.map(v => html`<g><line x1=${padL} x2=${w - padR} y1=${y(v)} y2=${y(v)} class=${v === 0 ? 'axis0' : 'grid'} /><text x=${padL - 6} y=${y(v) + 4} class="tick" text-anchor="end">${short(v)}</text></g>`)}
       ${months.map(i => html`<text x=${x(i)} y=${H - 8} class="tick" text-anchor=${i === 0 ? 'start' : 'middle'}>${fmtDate(rows[i].d)}</text>`)}
-      <path d=${area} class="bal-area" /><path d=${d} class="bal-line" />
+      <path d=${area} class="bal-area" />${db ? html`<path d=${db} class="bal-base" />` : ''}<path d=${d} class="bal-line" />
       ${rows.map((r, i) => r.rec > 0 ? html`<g><line x1=${x(i)} x2=${x(i)} y1=${y(r.open)} y2=${y(r.open + r.rec)} class="rec-tick" /><circle cx=${x(i)} cy=${y(r.open + r.rec)} r="3.5" class="rec-dot" /></g>` : '')}
       ${rows.map((r, i) => r.tot > 0 ? html`<circle cx=${x(i)} cy=${y(r.close)} r="3" class="pay-dot" />` : '')}
       ${li >= 0 ? html`<g><circle cx=${x(li)} cy=${y(rows[li].close)} r="6" class="low-ring" /><text x=${Math.min(Math.max(x(li), padL + 60), w - padR - 60)} y=${Math.max(y(rows[li].close) - 12, 12)} class="low-lab" text-anchor="middle">Lowest ${short(rows[li].close)} · ${fmtDate(rows[li].d)}</text></g>` : ''}
       ${hv >= 0 && rows[hv] ? html`<g class="hover" pointer-events="none"><line x1=${x(hv)} x2=${x(hv)} y1=${padT} y2=${H - padB} class="hv-line" /><circle cx=${x(hv)} cy=${y(rows[hv].close)} r="5" class="hv-dot" />
-        ${(() => { const r = rows[hv]; const lines = [fmtDate(r.d, true) + ' · closing ' + fmt(r.close)]; if (r.rec) lines.push('Receipts ' + fmt(r.rec)); if (r.fix) lines.push('Fixed ' + fmt(r.fix)); if (r.pay) lines.push('Suppliers ' + fmt(r.pay)); lines.push(onPick ? 'Click for details' : '');
-          const bw = 168, bh = 16 * lines.filter(Boolean).length + 10; const bx = x(hv) + 10 + bw > w - padR ? x(hv) - 10 - bw : x(hv) + 10; const by = padT + 4;
+        ${(() => { const r = rows[hv]; const lines = [fmtDate(r.d, true) + ' · closing ' + fmt(r.close)]; if (r.rec) lines.push('Receipts ' + fmt(r.rec)); if (r.fix) lines.push('Fixed ' + fmt(r.fix)); if (r.pay) lines.push('Suppliers ' + fmt(r.pay)); if (bOk && Math.abs(bmap[r.d] - r.close) > 0.5) lines.push('Before ' + fmt(bmap[r.d]) + ' (' + (r.close > bmap[r.d] ? '+' : '−') + fmt(Math.abs(r.close - bmap[r.d])) + ')'); lines.push(onPick ? 'Click for details' : '');
+          const bw = bOk ? 200 : 168, bh = 16 * lines.filter(Boolean).length + 10; const bx = x(hv) + 10 + bw > w - padR ? x(hv) - 10 - bw : x(hv) + 10; const by = padT + 4;
           return html`<g><rect x=${bx} y=${by} width=${bw} height=${bh} rx="6" class="hv-box" />${lines.filter(Boolean).map((t, k) => html`<text x=${bx + 8} y=${by + 17 + k * 16} class=${k === 0 ? 'hv-t b' : 'hv-t'}>${t}</text>`)}</g>`; })()}</g>` : ''}
       ${onPick ? html`<rect x=${padL - 6} y=${padT} width=${iw + 12} height=${ih} fill="transparent" style="cursor:pointer"
         onMouseMove=${e => { const b = e.currentTarget.getBoundingClientRect(); const i = rows.length === 1 ? 0 : Math.round((e.clientX - b.left - 6) * (rows.length - 1) / iw); setHv(Math.max(0, Math.min(rows.length - 1, i))); }}
@@ -150,6 +152,47 @@
   }
   const dayXlOpts = s => ({ deptName, lineName: id => (s.lineMap[id] || {}).name || '', apName: f => (fixedLinks().byFixed[f.id] || {}).name || '' });
   // what is received and paid on one day of the balance, with an Excel download
+  // cash balance at a glance (Fixed payments page): tiles, payment dates and the daily chart, compared with a snapshot
+  let glanceChart = true; // chart shown or hidden, remembered while the app is open
+  const cashSnap = (s, C) => ({ T: { ...C.T }, rows: C.rows.map(r => ({ d: r.d, close: r.close })), avail: Object.fromEntries(L.payRounds(s).map(r => [r.date, C.availOn(r.date)])) });
+  function CashGlance({ base, onReset, onPick }) {
+    useG(); const s = S(); const st = s.settings; const C = L.compute(s); const T = C.T; const rounds = L.payRounds(s); const [chart, setChart] = useState(glanceChart);
+    const B = base && base.T; const dv = (now, was) => (B && was != null && now != null && Math.abs(now - was) > 0.5) ? now - was : 0;
+    const dl = (v, goodUp) => v ? html`<span class=${(v > 0) === goodUp ? 'dlt-good' : 'dlt-bad'}>${v > 0 ? '▲' : '▼'} ${fmt(Math.abs(v))}</span>` : '';
+    const changed = !!B && !!(dv(T.closing, B.closing) || dv(T.low, B.low) || dv(T.fix, B.fix) || dv(T.pay, B.pay) || dv(T.rec, B.rec) || T.lowDate !== B.lowDate || rounds.some(r => dv(C.availOn(r.date), base.avail[r.date])));
+    const sub = (txt, d) => d ? html`${txt}${txt ? ' · ' : ''}${d}` : txt;
+    return html`<${Section} title="Cash balance" sub=${'Updates as soon as a fixed payment\'s date or amount changes. ' + (changed ? '▲ / ▼ and the dashed line compare with the balance when you opened this page.' : 'Change a date below to see the balance move.')}
+      actions=${html`${changed ? html`<button class="btn sm" onClick=${onReset} title="Compare from the figures as they are now">Reset comparison</button>` : ''}<button class="btn sm" onClick=${() => { glanceChart = !chart; setChart(!chart); }}>${chart ? 'Hide chart' : 'Show chart'}</button>`}>
+      <div class="tiles six glance">
+        <${Tile} label="Opening balance" value=${fmt(T.opening)} sub=${T.asAt ? 'as at ' + fmtDate(T.asAt, true) : ''} hint=${st.opening_note || ''} />
+        <${Tile} op="+" label="Expected receipts" value=${fmt(T.rec)} sub=${sub('', dl(dv(T.rec, B && B.rec), true))} tone="in" />
+        <${Tile} op="−" label="Fixed payments" value=${fmt(T.fix)} sub=${sub(T.fixCut ? 'due by ' + fmtDate(T.fixCut) : 'whole period', dl(dv(T.fix, B && B.fix), false))} tone="out" />
+        <${Tile} op="−" label="Supplier payments" value=${fmt(T.pay)} sub=${sub('', dl(dv(T.pay, B && B.pay), false))} tone="out" />
+        <${Tile} op="=" label=${'Closing ' + fmtDate(st.period_end)} value=${fmt(T.closing)} sub=${sub('', dl(dv(T.closing, B && B.closing), true))} tone=${T.closing < 0 ? 'bad' : 'key'} />
+        <${Tile} label="Lowest balance" value=${fmt(T.low)} sub=${sub(T.lowDate ? fmtDate(T.lowDate, true) + (B && B.lowDate && B.lowDate !== T.lowDate ? ' (was ' + fmtDate(B.lowDate) + ')' : '') : '', dl(dv(T.low, B && B.low), true))} tone=${T.low < 0 ? 'bad' : ''} />
+      </div>
+      ${rounds.length ? html`<div class="roundstrip glance-strip" aria-label="Cash available on each payment date">${rounds.map(r => { const v = C.availOn(r.date); const d0 = dv(v, base && base.avail[r.date]); return html`<div class=${'rchip' + (v != null && v < 0 ? ' bad' : '')} title="The most that can still be paid on this date without the balance going below zero later"><span>${L.dow(r.date)} ${fmtDate(r.date)}</span><b>${v == null ? (r.past ? 'in opening balance' : 'outside period') : fmt(v)}</b><small>${d0 ? dl(d0, true) : r.past ? 'on or before ' + fmtDate(T.asAt || L.addDays(T.start, -1)) : 'available'}</small></div>`; })}</div>` : ''}
+      ${chart ? html`<${BalanceChart} rows=${C.rows} low=${T.lowDate} onPick=${onPick} base=${changed ? base.rows : null} />` : ''}
+    <//>`;
+  }
+
+  // breakdown of the fixed payments counted between two dates, by category (click a category for its payments)
+  function FixedBreakdown({ from, to, label, onClose }) {
+    useG(); const s = S(); const st = s.settings; const c = ctx(); const B = L.fixedBreakdown(s, from, to); const C = L.compute(s); const [open, setOpen] = useState({});
+    const short = t => String(t || '').replace(/\s*-\s*(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)( \d{4})?\s*$/i, '').trim();
+    const loans = B.cats.filter(x => /loan/i.test(x.category)).reduce((t, x) => t + x.usd, 0);
+    const whole = !from && !to;
+    return html`<${Dialog} title=${label || 'Fixed payments counted in the balance'} onClose=${onClose} wide=${true}>
+      <p class="muted">${B.lines.length ? html`${fmtDate(B.from, true)} – ${fmtDate(B.to, true)} · ${B.lines.length} payment${B.lines.length === 1 ? '' : 's'} · ${st.fixed_confirmed ? 'confirmed by Finance' : html`<b class="warnc">not confirmed by Finance yet</b>`}` : 'No fixed payments are counted in these dates.'}${B.cut ? html`<br/>Only payments due within ${C.T.fixDays} days (by ${fmtDate(B.cut, true)}) are counted.` : ''}</p>
+      ${B.lines.length ? html`<div class="scroll"><table class="tbl fxb"><thead><tr><th>Category</th><th class="r">Payments</th><th class="r">USD</th><th class="r">Share</th><th>What's in it</th></tr></thead>
+        <tbody>${B.cats.map(g => { const o = !!open[g.category]; return html`
+          <tr class="fxcat" onClick=${() => setOpen({ ...open, [g.category]: !o })} title=${o ? 'Hide the payments' : 'Show the payments'}><td><span class="caret">${o ? '▾' : '▸'}</span> <b>${g.category}</b></td><td class="r">${g.lines.length}</td><td class="r b">${fmt(g.usd)}</td><td class="r muted">${B.total ? Math.round(g.usd / B.total * 1000) / 10 : 0}%</td>
+            <td class="small">${g.lines.slice(0, 3).map(f => short(f.description) + ' ' + fmt(f.usd)).join(', ')}${g.lines.length > 3 ? ' + ' + (g.lines.length - 3) + ' more' : ''}</td></tr>
+          ${o ? g.lines.map(f => html`<tr class="fxline"><td class="small">${L.dow(f.fdate)} ${fmtDate(f.fdate)}</td><td></td><td class="r">${fmt(f.usd)}</td><td></td><td class="small">${f.description}${f.currency !== 'USD' ? html` <span class="muted">· ${f.currency} ${fmt(f.amount)}</span>` : ''}${f.note ? html` <span class="muted">· ${f.note}</span>` : ''}</td></tr>`) : ''}`; })}</tbody>
+        <tfoot><tr><td><b>Total</b></td><td class="r b">${B.lines.length}</td><td class="r b">${fmt(B.total)}</td><td class="r muted">100%</td><td class="small muted">${loans && loans < B.total - 0.5 ? 'Without loan repayments: USD ' + fmt(B.total - loans) : ''}</td></tr></tfoot></table></div>` : ''}
+      ${whole && C.T.fixLater > 0.5 ? html`<p class="small muted">Not counted yet: USD ${fmt(C.T.fixLater)} of fixed payments due later in the period (after ${fmtDate(B.cut, true)}). They count once they fall within ${C.T.fixDays} days.</p>` : ''}
+      <div class="row-end">${L.canView(c, 'fixed') ? html`<button class="btn" onClick=${() => { onClose(); location.hash = '#fixed'; }}>Open Fixed payments</button>` : ''}<button class="btn primary" onClick=${onClose}>Close</button></div><//>`;
+  }
   function DayDialog({ d, onClose, onGo }) {
     useG(); const s = S(); const c = ctx(); const st = s.settings; const C = L.compute(s); const D = L.dayItems(s, d, C); const r = D.row || {}; const links = fixedLinks();
     const moves = L.movementDays(C); const pi = moves.filter(x => x < d).pop(), ni = moves.find(x => x > d); const [busy, setBusy] = useState(false);
@@ -176,7 +219,7 @@
   // ------------------------------------------------------------------ pages: Cash available
   function PageCash() {
     useG(); const s = S(); const c = ctx(); const st = s.settings; const C = L.compute(s); const T = C.T; const ss = L.supplierSummary(s);
-    const [onlyMoves, setOnlyMoves] = useState(true); const [dlg, setDlg] = useState(false); const [day, setDay] = useState(null); const [busyAll, setBusyAll] = useState(false);
+    const [onlyMoves, setOnlyMoves] = useState(true); const [dlg, setDlg] = useState(false); const [day, setDay] = useState(null); const [busyAll, setBusyAll] = useState(false); const [fxb, setFxb] = useState(null); const [bsi, setBsi] = useState(null);
     const allDays = async () => { setBusyAll(true); try { if (!window.ExcelJS) await window.CAStore.loadScript('vendor/exceljs-4.4.0.min.js'); const days = L.movementDays(C).map(d => L.dayItems(s, d, C)); if (!days.length) { toast('No receipts or payments in the period'); setBusyAll(false); return; }
       const wb = window.CAExcel.buildDays(window.ExcelJS, s, days, dayXlOpts(s)); await saveXlsx(wb, 'Cash_by_day_' + days[0].d + '_to_' + days[days.length - 1].d + '.xlsx'); toast('Saved ' + days.length + ' days'); } catch (e) { if (!(e && e.code === 'declined')) toast('Not saved: ' + errMsg(e), 'err'); } setBusyAll(false); };
     const fixedN = G.data.fixed.length, missing = C.out.fixMissing.length;
@@ -186,14 +229,14 @@
     const preSet = new Set(C.pre.map(p => p.asAt));
     const notIn = C.out.recOut.length + C.out.fixOut.length + C.out.fixLater.length + C.out.payOut.length;
     return html`<div class="page">
-      <header class="pg-head"><div><p class="eyebrow">Cash available · ${fmtDate(st.period_start, true)} – ${fmtDate(st.period_end, true)}</p>
+      <header class="pg-head"><div><p class="eyebrow">Cash available · ${fmtDate(T.start || st.period_start, true)} – ${fmtDate(st.period_end, true)}${T.start && T.start !== st.period_start ? ' (from the day after the balance date)' : ''}</p>
         <h1>${T.closing < 0 ? 'Short by ' + usd(-T.closing) + ' on ' + fmtDate(st.period_end) : usd(T.closing) + ' left on ' + fmtDate(st.period_end) + ' after planned payments'}</h1>
         <p class="lede">Lowest point ${usd(T.low)} on ${fmtDate(T.lowDate, true)}${T.negDays ? html` — <b class="neg">below zero on ${T.negDays} day${T.negDays > 1 ? 's' : ''}, first ${fmtDate(T.firstNeg)}</b>` : ''}. Opening balance ${usd(T.opening)}${st.opening_as_at ? ' as at ' + fmtDate(st.opening_as_at, true) : ''}.</p></div>
-        <div class="head-act">${L.can(c, 'period') ? html`<button class="btn" onClick=${() => setDlg(true)}>Period & opening balance</button>` : ''}${L.can(c, 'export_excel') ? html`<${ExportBtn} />` : ''}</div></header>
+        <div class="head-act">${L.can(c, 'period') ? html`<label class="btn" title="The Bank status workbook from the Payment Planner — sets the opening balance and its date">⬆ Upload bank status<input type="file" accept=".xlsx,.xlsm" hidden onChange=${e => { e.target.files[0] && readBankStatus(e.target.files[0], setBsi); e.target.value = ''; }} /></label><button class="btn" onClick=${() => setDlg(true)}>Period & opening balance</button>` : ''}${L.can(c, 'export_excel') ? html`<${ExportBtn} />` : ''}</div></header>
       <div class="tiles six">
-        <${Tile} label="Opening balance" value=${fmt(T.opening)} />
+        <${Tile} label="Opening balance" value=${fmt(T.opening)} sub=${T.asAt ? 'as at ' + fmtDate(T.asAt, true) + (st.opening_note ? ' · ' + st.opening_note.split(' · ')[0] : '') : ''} hint=${st.opening_note || ''} />
         <${Tile} op="+" label="Expected receipts" value=${fmt(T.rec)} sub=${recU.length + ' receipts'} tone="in" />
-        <${Tile} op="−" label="Fixed payments" value=${fmt(T.fix)} sub=${(T.fixCut ? 'next ' + T.fixDays + ' days · ' : '') + (st.fixed_confirmed ? 'confirmed by Finance' : 'not confirmed yet')} tone="out" />
+        <${Tile} op="−" label="Fixed payments" value=${fmt(T.fix)} sub=${(T.fixCut ? 'next ' + T.fixDays + ' days · ' : '') + (st.fixed_confirmed ? 'confirmed by Finance' : 'not confirmed yet')} tone="out" onClick=${() => setFxb({})} hint="Click for the breakdown by category" />
         <${Tile} op="−" label="Supplier payments" value=${fmt(T.pay)} sub=${G.data.payments.length + ' planned'} tone="out" />
         <${Tile} op="=" label=${'Closing ' + fmtDate(st.period_end)} value=${fmt(T.closing)} tone=${T.closing < 0 ? 'bad' : 'key'} />
         <${Tile} label="Lowest balance" value=${fmt(T.low)} sub=${fmtDate(T.lowDate, true)} tone=${T.low < 0 ? 'bad' : ''} />
@@ -211,6 +254,10 @@
       </div>
       ${(() => { const pd = L.fixedPaid(s); const dup = G.data.payments.filter(p => pd[p.supplier_id]); return dup.length ? html`<div class="alert warn"><b>Possible double payment:</b> USD ${fmt(dup.reduce((x, p) => x + (+p.amount_usd || 0), 0))} is planned on Supplier payments for suppliers paid through Fixed payments (${[...new Set(dup.map(p => (s.supMap[p.supplier_id] || {}).name))].join(', ')}). <a href="#paid-as-fixed">Review on Suppliers paid as fixed</a>.</div>` : ''; })()}
       ${T.negDays ? html`<div class="alert bad"><b>The balance goes below zero.</b> First on ${fmtDate(T.firstNeg, true)}; lowest ${usd(T.low)} on ${fmtDate(T.lowDate, true)}. Move or reduce supplier payments before that date, or confirm an earlier receipt.</div>` : ''}
+      ${(() => { const O = C.out; const n = O.recBefore.length + O.fixBefore.length + O.payBefore.length; return n ? html`<div class="alert info"><b>Taken as already in the opening balance</b> (dated on or before the balance date, ${fmtDate(T.asAt, true)}):
+        ${O.recBefore.length ? html` <a href="#receipts">${O.recBefore.length} receipt${O.recBefore.length > 1 ? 's' : ''}</a> USD ${fmt(sum(O.recBefore, 'usd'))};` : ''}
+        ${O.fixBefore.length ? html` <a href="#fixed">${O.fixBefore.length} fixed payment${O.fixBefore.length > 1 ? 's' : ''}</a> USD ${fmt(sum(O.fixBefore, 'usd'))};` : ''}
+        ${O.payBefore.length ? html` <a href="#suppliers">${O.payBefore.length} supplier payment${O.payBefore.length > 1 ? 's' : ''}</a> USD ${fmt(sum(O.payBefore, 'amount_usd'))};` : ''}${' — if any has not come in or gone out yet, give it a later date so it counts.'}</div>` : ''; })()}
       ${notIn || C.out.fixMissing.length ? html`<div class="alert warn"><b>Not counted in the balance:</b>
         ${C.out.fixMissing.length ? html` ${C.out.fixMissing.length} fixed payment${C.out.fixMissing.length > 1 ? 's' : ''} without a date or amount (${C.out.fixMissing.map(f => f.description).join(', ')});` : ''}
         ${C.out.fixLater.length ? html` ${C.out.fixLater.length} fixed payment${C.out.fixLater.length > 1 ? 's' : ''} due after ${fmtDate(T.fixCut, true)} — beyond the next ${T.fixDays} days — USD ${fmt(T.fixLater)};` : ''}
@@ -230,6 +277,8 @@
       <//>
       ${dlg ? html`<${PeriodDialog} onClose=${() => setDlg(false)} />` : ''}
       ${day ? html`<${DayDialog} d=${day} onClose=${() => setDay(null)} onGo=${setDay} />` : ''}
+      ${fxb ? html`<${FixedBreakdown} ...${fxb} onClose=${() => setFxb(null)} />` : ''}
+      ${bsi ? html`<${BankStatusImport} imp=${bsi} onClose=${() => setBsi(null)} />` : ''}
     </div>`;
   }
   const sum = (a, k) => a.reduce((x, r) => x + (+r[k] || 0), 0);
@@ -245,6 +294,55 @@
   const latest = arr => arr.reduce((a, r) => (!a || (r.updated_at || '') > (a.updated_at || '') ? r : a), null);
   function ago(iso) { if (!iso) return ''; const m = Math.round((Date.now() - new Date(iso)) / 60000); if (m < 1) return 'just now'; if (m < 60) return m + ' min ago'; const h = Math.round(m / 60); if (h < 24) return h + ' h ago'; return fmtDate(iso.slice(0, 10), true); }
 
+  // the Payment Planner's Bank status workbook → the opening balance and its date (Finance, 'period' action)
+  const BAL_OPTS = [
+    { k: 'bookAvail', label: 'Cash book available', hint: 'BC cash book less funds on hold. Recommended: payments already made but not yet presented are taken off.' },
+    { k: 'bankAvail', label: 'Bank available', hint: 'Bank statements less funds on hold. Ignores payments not yet presented and receipts not yet realised.' },
+    { k: 'bookActual', label: 'Cash book actual', hint: 'BC cash book, including funds on hold.' },
+    { k: 'bankActual', label: 'Bank actual', hint: 'Bank statements, including funds on hold.' }];
+  async function readBankStatus(file, set) {
+    try { if (!window.XLSX) await window.CAStore.loadScript('vendor/xlsx-0.18.5.core.min.js'); const wb = window.XLSX.read(await file.arrayBuffer(), { type: 'array' });
+      const P = L.parseBankStatus(window.XLSX, wb); if (!P.accounts.length) throw new Error(P.warnings.join(' ') || 'No bank accounts found'); set({ file: file.name, P }); }
+    catch (e) { toast('Could not read the bank status: ' + errMsg(e), 'err'); }
+  }
+  function BankStatusImport({ imp, onClose }) {
+    useG(); const s = S(); const st = s.settings; const P = imp.P; const T0 = L.compute(s).T;
+    const [f, setF] = useState({ k: 'bookAvail', asAt: P.asAt || L.localToday() }); const [showAcc, setShowAcc] = useState(false); const [busy, setBusy] = useState(false);
+    const opt = BAL_OPTS.find(o => o.k === f.k); const bal = Math.round(P.tot[f.k] * 100) / 100;
+    const ok = L.isISO(f.asAt) && isFinite(bal);
+    const S2 = { ...s, settings: { ...st, opening_balance: bal, opening_as_at: f.asAt } }; const C2 = L.compute(S2); const T2 = C2.T; const O = C2.out;
+    const nb = O.recBefore.length + O.fixBefore.length + O.payBefore.length;
+    const rateDiff = P.rate && Math.abs(P.rate - (+st.fx_lkr || 0)) > 0.0001;
+    const dl = (now, was, goodUp) => Math.abs(now - was) > 0.5 ? html` <span class=${(now > was) === goodUp ? 'dlt-good' : 'dlt-bad'}>${now > was ? '▲' : '▼'} ${fmt(Math.abs(now - was))}</span>` : '';
+    const apply = async () => { setBusy(true);
+      const okk = await setSettings({ opening_balance: bal, opening_as_at: f.asAt, opening_note: opt.label + ' · ' + imp.file }, 'opening balance from bank status');
+      setBusy(false); if (okk) { toast('Opening balance USD ' + fmt(bal) + ' as at ' + fmtDate(f.asAt, true) + ' — saved for everyone'); onClose(); } };
+    const tb = P.tot;
+    return html`<${Dialog} title=${'Bank status — ' + imp.file} onClose=${onClose} wide=${true}>
+      <p>${P.accounts.length} bank accounts (${Object.entries(tb.byCur).map(([c, b]) => b.n + ' ' + c).join(', ')})${P.asAt ? ' · as at ' + fmtDate(P.asAt, true) : ''}${P.rate ? ' · LKR at ' + fmt(P.rate, 2) : ''}. Amounts in USD.</p>
+      ${P.warnings.length ? html`<div class="alert warn">${P.warnings.join(' ')}</div>` : ''}
+      ${rateDiff ? html`<p class="small muted">The file converts LKR at ${fmt(P.rate, 2)}; the app uses ${fmt(+st.fx_lkr, 2)}. The balance is taken at the file's rate.</p>` : ''}
+      <table class="tbl compact bsopt"><thead><tr><th>Use as the opening balance</th><th class="r">Cash book (BC)</th><th class="r">Bank statements</th></tr></thead><tbody>
+        <tr><td>Actual balance — all accounts</td>${['bookActual', 'bankActual'].map(k => html`<td class="r"><label class=${'pick' + (f.k === k ? ' on' : '')}><input type="radio" name="bsk" checked=${f.k === k} onChange=${() => setF({ ...f, k })} /> ${fmt(tb[k])}</label></td>`)}</tr>
+        <tr><td class="muted">Less funds on hold (net of overdraft limits)</td><td class="r muted">${fmt(-tb.hold)}</td><td class="r muted">${fmt(-tb.hold)}</td></tr>
+        <tr class="b"><td>Available balance</td>${['bookAvail', 'bankAvail'].map(k => html`<td class="r"><label class=${'pick' + (f.k === k ? ' on' : '')}><input type="radio" name="bsk" checked=${f.k === k} onChange=${() => setF({ ...f, k })} /> ${fmt(tb[k])}</label></td>`)}</tr>
+      </tbody></table>
+      <p class="small muted">${opt.label}: ${opt.hint}</p>
+      <div class="form2"><label>Balance as at<input type="date" value=${f.asAt} onChange=${e => setF({ ...f, asAt: e.target.value })} /></label>
+        <div class="bs-eff"><b>Opening balance</b> USD ${fmt(bal)} as at ${L.isISO(f.asAt) ? fmtDate(f.asAt, true) : '—'}<br/><span class="muted">now USD ${fmt(T0.opening)}${st.opening_as_at ? ' as at ' + fmtDate(st.opening_as_at, true) : ''}</span></div></div>
+      ${ok ? html`<div class="chk-box ok mt">The projection will start on <b>${fmtDate(T2.start, true)}</b>: receipts and payments dated after ${fmtDate(f.asAt, true)} are added to the balance.
+        Closing ${fmtDate(st.period_end)} USD ${fmt(T2.closing)}${dl(T2.closing, T0.closing, true)} · lowest USD ${fmt(T2.low)} on ${fmtDate(T2.lowDate, true)}${dl(T2.low, T0.low, true)}.</div>
+        ${nb ? html`<div class="alert warn mt"><b>Dated on or before ${fmtDate(f.asAt, true)} — taken as already in the bank balance, so no longer counted:</b>
+          ${O.recBefore.length ? html` ${O.recBefore.length} receipt${O.recBefore.length > 1 ? 's' : ''} USD ${fmt(sum(O.recBefore, 'usd'))};` : ''}
+          ${O.fixBefore.length ? html` ${O.fixBefore.length} fixed payment${O.fixBefore.length > 1 ? 's' : ''} USD ${fmt(sum(O.fixBefore, 'usd'))};` : ''}
+          ${O.payBefore.length ? html` ${O.payBefore.length} supplier payment${O.payBefore.length > 1 ? 's' : ''} USD ${fmt(sum(O.payBefore, 'amount_usd'))};` : ''}${' — if any of them has not come in or gone out yet, give it a later date.'}</div>` : ''}` : ''}
+      <p class="mt"><button class="lnk" onClick=${() => setShowAcc(!showAcc)}>${showAcc ? 'Hide' : 'Show'} the ${P.accounts.length} accounts</button></p>
+      ${showAcc ? html`<div class="scroll"><table class="tbl compact"><thead><tr><th>Bank</th><th>Account</th><th>Cur.</th><th class="r">Cash book</th><th class="r">Bank statement</th><th class="r">On hold</th><th class="r">Book available (USD)</th><th>Statement as at</th><th>Status</th></tr></thead><tbody>
+        ${P.accounts.map(a => html`<tr><td>${a.bank}</td><td>${a.account}${a.note ? html`<div class="small muted">${a.note}</div>` : ''}</td><td>${a.currency}</td><td class="r">${fmt(a.book, 2)}</td><td class="r">${a.stmt == null ? html`<span class="muted">no statement</span>` : fmt(a.stmt, 2)}</td><td class="r">${a.hold ? fmt(a.hold, 2) : ''}</td><td class="r">${fmt(a.book_usd - a.hold_usd)}</td><td>${a.stmt_as_at}</td><td>${a.status}</td></tr>`)}</tbody></table></div>` : ''}
+      <div class="row-end"><button class="btn" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${!ok || busy} onClick=${apply}>${busy ? 'Saving…' : 'Update the opening balance'}</button></div>
+    <//>`;
+  }
+
   function PeriodDialog({ onClose }) {
     const st = S().settings; const [f, setF] = useState({ ...st, extra: (st.extra_pay_dates || []).join(', ') });
     const up = (k, v) => setF({ ...f, [k]: v });
@@ -254,7 +352,7 @@
         <label>Period start<input type="date" value=${f.period_start || ''} onChange=${e => up('period_start', e.target.value)} /></label>
         <label>Period end<input type="date" value=${f.period_end || ''} onChange=${e => up('period_end', e.target.value)} /></label>
         <label>Opening bank balance (USD)<input inputmode="decimal" value=${f.opening_balance ?? ''} onInput=${e => up('opening_balance', e.target.value)} /></label>
-        <label>Balance as at<input type="date" value=${f.opening_as_at || ''} onChange=${e => up('opening_as_at', e.target.value)} /></label>
+        <label>Balance as at<input type="date" value=${f.opening_as_at || ''} onChange=${e => up('opening_as_at', e.target.value)} /><small class="muted">The projection starts the next day. Or use ⬆ Upload bank status on Cash available.</small></label>
         <label>LKR per USD<input inputmode="decimal" value=${f.fx_lkr ?? ''} onInput=${e => up('fx_lkr', e.target.value)} /></label>
         <label>Pay suppliers this many days after a receipt<input inputmode="numeric" value=${f.pay_lag_days ?? 2} onInput=${e => up('pay_lag_days', e.target.value)} /></label>
         <label>Count fixed payments due in the next … days (0 = the whole period)<input inputmode="numeric" name="fixed_horizon_days" value=${f.fixed_horizon_days ?? 30} onInput=${e => up('fixed_horizon_days', e.target.value)} /></label>
@@ -264,7 +362,8 @@
       ${!ok ? html`<p class="neg">Pick a start and end date (up to about 13 months).</p>` : ''}
       <div class="row-end"><button class="btn" onClick=${onClose}>Cancel</button><button class="btn primary" disabled=${!ok} onClick=${async () => {
         const extra = f.extra.split(/[,\s]+/).filter(L.isISO);
-        const okk = await setSettings({ period_start: f.period_start, period_end: f.period_end, opening_balance: L.parseNum(f.opening_balance) || 0, opening_as_at: f.opening_as_at || null, fx_lkr: L.parseNum(f.fx_lkr) || st.fx_lkr, pay_lag_days: Math.max(0, Math.round(L.parseNum(f.pay_lag_days) || 0)), require_fixed_first: f.require_fixed_first !== false, extra_pay_dates: [...new Set(extra)].sort(), fixed_horizon_days: Math.min(400, Math.max(0, Math.round(L.parseNum(f.fixed_horizon_days) ?? 30))) }, 'period / opening balance');
+        const ob = L.parseNum(f.opening_balance) || 0, oa = f.opening_as_at || null; const handNote = (Math.abs(ob - (+st.opening_balance || 0)) > 0.004 || oa !== (st.opening_as_at || null)) ? 'Entered by hand' : (st.opening_note || null);
+        const okk = await setSettings({ period_start: f.period_start, period_end: f.period_end, opening_balance: ob, opening_as_at: oa, opening_note: handNote, fx_lkr: L.parseNum(f.fx_lkr) || st.fx_lkr, pay_lag_days: Math.max(0, Math.round(L.parseNum(f.pay_lag_days) || 0)), require_fixed_first: f.require_fixed_first !== false, extra_pay_dates: [...new Set(extra)].sort(), fixed_horizon_days: Math.min(400, Math.max(0, Math.round(L.parseNum(f.fixed_horizon_days) ?? 30))) }, 'period / opening balance');
         if (okk) { toast('Saved for everyone'); onClose(); }
       }}>Save</button></div>
     <//>`;
@@ -358,6 +457,7 @@
   }
   function PageFixed() {
     useG(); const s = S(); const c = ctx(); const st = s.settings; const block = L.fixedBlock(c, s); const ed = !block;
+    const [fxb, setFxb] = useState(null); const [gday, setGday] = useState(null); const snap = useRef(null); const [, setSnapN] = useState(0);
     const canConfirm = L.can(c, 'fixed_confirm'); const [showMaster, setShowMaster] = useState(false); const [imp, setImp] = useState(null); const [loan, setLoan] = useState(null); const [allDates, setAllDates] = useState(false); const [dlOpen, setDlOpen] = useState(false); const links = fixedLinks();
     const readList = async file => {
       try { if (!window.XLSX) await window.CAStore.loadScript('vendor/xlsx-0.18.5.core.min.js'); const wb = window.XLSX.read(await file.arrayBuffer(), { type: 'array' });
@@ -369,7 +469,7 @@
     const allRows = [...G.data.fixed].sort((a, b) => (a.fdate || '9999') < (b.fdate || '9999') ? -1 : (a.fdate || '9999') > (b.fdate || '9999') ? 1 : (a.description || '').localeCompare(b.description || ''));
     const outside = f => L.isISO(f.fdate) && (f.fdate < st.period_start || f.fdate > st.period_end);
     const hidden = allRows.filter(outside); const rows = allDates ? allRows : allRows.filter(f => !outside(f));
-    const C = L.compute(s); const byCat = {}; rows.filter(f => !outside(f)).forEach(f => { const u = L.usdOf(f.amount, f.currency, st); byCat[f.category || 'Other fixed'] = (byCat[f.category || 'Other fixed'] || 0) + u; });
+    const C = L.compute(s); if (!snap.current) snap.current = cashSnap(s, C); const byCat = {}; rows.filter(f => !outside(f)).forEach(f => { const u = L.usdOf(f.amount, f.currency, st); byCat[f.category || 'Other fixed'] = (byCat[f.category || 'Other fixed'] || 0) + u; });
     const missing = allRows.filter(f => !L.isISO(f.fdate) || !(+f.amount));
     const upd = (f, k, v) => save('fixed', { ...f, [k]: v }, 'fixed: ' + (f.description || '') + ' ' + k);
     const FCOLS = [
@@ -391,8 +491,11 @@
         ${st.fixed_confirmed ? html`<div><b>Confirmed</b> by ${whoName(st.fixed_confirmed_by)} on ${fmtDate((st.fixed_confirmed_at || '').slice(0, 10), true)}. Supplier payments are open for the departments.</div>${canConfirm ? html`<button class="btn" onClick=${() => confirmBox('Reopen the fixed payments? Departments can still see their plans, but new supplier payments wait until you confirm again' + (st.require_fixed_first !== false ? '.' : ' (the wait is switched off in Period settings).'), () => setSettings({ fixed_confirmed: false, fixed_confirmed_by: null, fixed_confirmed_at: null }, 'fixed payments reopened'))}>Reopen</button>` : ''}`
         : html`<div><b>Not confirmed yet.</b> ${st.require_fixed_first !== false ? 'Departments can plan supplier payments once Finance confirms this list.' : 'Departments can already plan (the wait is switched off).'} ${missing.length ? missing.length + ' line' + (missing.length > 1 ? 's have' : ' has') + ' no date or amount yet.' : ''}</div>${canConfirm ? html`<button class="btn primary" onClick=${() => confirmBox(missing.length ? missing.length + ' fixed payment(s) still have no date or amount and will not count in the balance. Confirm anyway?' : 'Confirm the fixed payments and open supplier payments for the departments?', () => setSettings({ fixed_confirmed: true, fixed_confirmed_by: actorId(), fixed_confirmed_at: new Date().toISOString() }, 'fixed payments confirmed'))}>Confirm fixed payments</button>` : ''}`}
       </div>
+      <${CashGlance} base=${snap.current} onReset=${() => { snap.current = cashSnap(S(), L.compute(S())); setSnapN(n => n + 1); }} onPick=${setGday} />
+      ${gday ? html`<${DayDialog} d=${gday} onClose=${() => setGday(null)} onGo=${setGday} />` : ''}
       <div class="tiles four">
-        <${Tile} label=${C.T.fixCut ? 'Counted — next ' + C.T.fixDays + ' days' : 'In the period'} value=${fmt(C.T.fix)} sub=${rows.filter(f => L.isISO(f.fdate) && f.fdate >= st.period_start && f.fdate <= st.period_end && (!C.T.fixCut || f.fdate <= C.T.fixCut) && +f.amount).length + ' payments' + (C.T.fixCut ? ' due by ' + fmtDate(C.T.fixCut) : '')} tone="out" />
+        <${Tile} label=${C.T.fixCut ? 'Counted — next ' + C.T.fixDays + ' days' : 'In the period'} value=${fmt(C.T.fix)} sub=${rows.filter(f => L.isISO(f.fdate) && f.fdate >= st.period_start && f.fdate <= st.period_end && (!C.T.fixCut || f.fdate <= C.T.fixCut) && +f.amount).length + ' payments' + (C.T.fixCut ? ' due by ' + fmtDate(C.T.fixCut) : '')} tone="out" onClick=${() => setFxb({})} hint="Click for the breakdown by category" />
+        ${fxb ? html`<${FixedBreakdown} ...${fxb} onClose=${() => setFxb(null)} />` : ''}
         <${Tile} label="Due later — not counted" value=${fmt(C.T.fixLater)} sub=${(C.T.fixCut ? 'in the period after ' + fmtDate(C.T.fixCut) : 'in the period') + (hidden.length ? ' · ' + hidden.length + ' lines outside the period' : '')} />
         <${Tile} label="Date or amount needed" value=${missing.length} tone=${missing.length ? 'warnt' : ''} />
         <${Tile} label="Largest category" value=${Object.keys(byCat).sort((a, b) => byCat[b] - byCat[a])[0] || '—'} sub=${Object.keys(byCat).length ? 'USD ' + fmt(Math.max(...Object.values(byCat))) : ''} />
@@ -401,13 +504,13 @@
         actions=${html`${ed ? html`<label class="btn" title="The fixed payment list, or a loan repayment schedule (e.g. DFCC debt service)">⬆ Upload fixed list / loan schedule<input type="file" accept=".xlsx,.xlsm" hidden onChange=${e => { e.target.files[0] && readList(e.target.files[0]); e.target.value = ''; }} /></label><button class="btn" onClick=${add}>+ Add a line</button>` : ''}<button class="btn" onClick=${() => setShowMaster(!showMaster)}>${showMaster ? 'Hide' : 'Recurring list'}</button>${L.can(c, 'export_excel') ? html`<button class="btn" onClick=${() => setDlOpen(true)}>⬇ Download</button>` : ''}`}>
         <${ViewBar} cols=${FCOLS} v=${fv} setV=${setFv} shown=${shown.length} total=${rows.length} />
         <div class="scroll"><table class="tbl edit"><thead><${HeadRow} cols=${FCOLS} rows=${rows} v=${fv} setV=${setFv} /></thead><tbody>
-          ${shown.map(f => { const later = C.T.fixCut && L.isISO(f.fdate) && f.fdate > C.T.fixCut && f.fdate <= st.period_end; return html`<tr key=${f.id} data-id=${f.id} class=${later || outside(f) ? 'off' : ''}>
+          ${shown.map(f => { const later = C.T.fixCut && L.isISO(f.fdate) && f.fdate > C.T.fixCut && f.fdate <= st.period_end; const inOpen = L.isISO(f.fdate) && f.fdate >= st.period_start && f.fdate < C.T.start; return html`<tr key=${f.id} data-id=${f.id} class=${later || inOpen || outside(f) ? 'off' : ''}>
             <td class=${!L.isISO(f.fdate) ? 'need' : ''}><${DateIn} value=${f.fdate} disabled=${!ed} onCommit=${v => upd(f, 'fdate', v)} /></td>
             <td><${Sel} value=${f.category || 'Other fixed'} options=${cats} disabled=${!ed} onChange=${v => upd(f, 'category', v)} /></td>
             <td><${Txt} value=${f.description} disabled=${!ed} onCommit=${v => upd(f, 'description', v)} cls="wide" />${links.byFixed[f.id] ? html`<div><a class="pill warn" href="#paid-as-fixed" title=${'Pays ' + links.byFixed[f.id].name + ' (' + links.byFixed[f.id].id + ') in the payables list, outstanding USD ' + fmt(links.byFixed[f.id].total_usd) + '. That supplier is kept off Supplier payments — see Suppliers paid as fixed.'}>pays AP: ${links.byFixed[f.id].name}</a></div>` : ''}</td>
             <td><${Sel} value=${f.currency || 'USD'} options=${L.CURRENCIES} disabled=${!ed} onChange=${v => upd(f, 'currency', v)} /></td>
             <td class=${!(+f.amount) ? 'need' : ''}><${Num} value=${f.amount} disabled=${!ed} onCommit=${v => upd(f, 'amount', v)} /></td>
-            <td class="r">${+f.amount ? fmt(L.usdOf(f.amount, f.currency, st)) : ''}${later ? html`<div><span class="pill" title=${'Due after ' + fmtDate(C.T.fixCut, true) + ' — beyond the next ' + C.T.fixDays + ' days, so not in the cash balance yet'}>not counted yet</span></div>` : ''}</td>
+            <td class="r">${+f.amount ? fmt(L.usdOf(f.amount, f.currency, st)) : ''}${later ? html`<div><span class="pill" title=${'Due after ' + fmtDate(C.T.fixCut, true) + ' — beyond the next ' + C.T.fixDays + ' days, so not in the cash balance yet'}>not counted yet</span></div>` : ''}${inOpen ? html`<div><span class="pill" title=${'On or before the bank balance date (' + fmtDate(L.addDays(C.T.start, -1), true) + ') — taken as already paid, so not counted. Give it a later date if it is still to be paid.'}>in opening balance</span></div>` : ''}</td>
             <td><${Txt} value=${f.note} disabled=${!ed} onCommit=${v => upd(f, 'note', v)} /></td>
             <td class="muted small">${f.updated_at ? whoName(f.updated_by) + ' · ' + ago(f.updated_at) : ''}</td>
             <td>${ed ? html`<button class="icon" title="Delete" aria-label="Delete" onClick=${() => confirmBox('Delete "' + (f.description || 'this line') + '"?', () => del('fixed', f.id, 'fixed: ' + f.description))}>🗑</button>` : ''}</td></tr>`; })}
@@ -564,7 +667,7 @@
   // ------------------------------------------------------------------ pages: Expected receipts
   function PageReceipts() {
     useG(); const s = S(); const c = ctx(); const st = s.settings; const ed = L.canEdit(c, 'receipts');
-    const rows = [...G.data.receipts].sort((a, b) => (a.rdate || '9999') < (b.rdate || '9999') ? -1 : 1);
+    const rows = [...G.data.receipts].sort((a, b) => (a.rdate || '9999') < (b.rdate || '9999') ? -1 : 1); const psR = L.projStart(st);
     const upd = (r, k, v) => save('receipts', { ...r, [k]: v }, 'receipt ' + (r.rdate || '') + ' ' + k);
     const inc = rows.filter(r => r.included !== false); const totU = inc.reduce((a, r) => a + L.usdOf(r.amount, r.currency, st), 0);
     const byConf = {}; inc.forEach(r => { byConf[r.confidence || 'Likely'] = (byConf[r.confidence || 'Likely'] || 0) + L.usdOf(r.amount, r.currency, st); });
@@ -592,8 +695,8 @@
         actions=${ed ? html`<button class="btn primary" onClick=${() => save('receipts', { id: L.uid('r'), rdate: st.period_start, source: null, description: null, currency: 'USD', amount: null, confidence: 'Likely', included: true }, 'receipt added')}>+ Add a receipt</button>` : ''}>
         <${ViewBar} cols=${RCOLS} v=${rv} setV=${setRv} shown=${rshown.length} total=${rows.length} />
         <div class="scroll"><table class="tbl edit"><thead><${HeadRow} cols=${RCOLS} rows=${rows} v=${rv} setV=${setRv} /></thead><tbody>
-          ${rshown.map(r => html`<tr key=${r.id} data-id=${r.id} class=${r.included === false ? 'off' : ''}>
-            <td class=${!L.isISO(r.rdate) ? 'need' : ''}><${DateIn} value=${r.rdate} disabled=${!ed} onCommit=${v => upd(r, 'rdate', v)} /></td>
+          ${rshown.map(r => { const inOpen = L.isISO(r.rdate) && r.rdate >= st.period_start && r.rdate < psR; return html`<tr key=${r.id} data-id=${r.id} class=${r.included === false || inOpen ? 'off' : ''}>
+            <td class=${!L.isISO(r.rdate) ? 'need' : ''}><${DateIn} value=${r.rdate} disabled=${!ed} onCommit=${v => upd(r, 'rdate', v)} />${inOpen ? html`<div><span class="pill" title=${'On or before the bank balance date (' + fmtDate(L.addDays(psR, -1), true) + ') — taken as already received, so not counted. Give it a later date if it has not come in yet.'}>in opening balance</span></div>` : ''}</td>
             <td class="muted">${L.isISO(r.rdate) ? fmtDate(L.addDays(r.rdate, lag)) : ''}</td>
             <td><${Txt} value=${r.source} disabled=${!ed} onCommit=${v => upd(r, 'source', v)} placeholder="Customer" /></td>
             <td><${Txt} value=${r.description} disabled=${!ed} onCommit=${v => upd(r, 'description', v)} cls="wide" placeholder="Invoice / shipment" /></td>
@@ -603,7 +706,7 @@
             <td class="r">${fmt(L.usdOf(r.amount, r.currency, st))}</td>
             <td><input type="checkbox" checked=${r.included !== false} disabled=${!ed} onChange=${e => upd(r, 'included', e.target.checked)} aria-label="Count in the balance" /></td>
             <td class="muted small">${r.updated_at ? whoName(r.updated_by) + ' · ' + ago(r.updated_at) : ''}</td>
-            <td>${ed ? html`<button class="icon" aria-label="Delete" onClick=${() => confirmBox('Delete the receipt of ' + fmtDate(r.rdate, true) + '?', () => del('receipts', r.id, 'receipt ' + r.rdate))}>🗑</button>` : ''}</td></tr>`)}
+            <td>${ed ? html`<button class="icon" aria-label="Delete" onClick=${() => confirmBox('Delete the receipt of ' + fmtDate(r.rdate, true) + '?', () => del('receipts', r.id, 'receipt ' + r.rdate))}>🗑</button>` : ''}</td></tr>`; })}
           ${!rows.length ? html`<tr><td colspan="11" class="empty">No expected receipts yet.</td></tr>` : ''}
         </tbody><tfoot><tr><td colspan="7">Total counted</td><td class="r b">${fmt(totU)}</td><td colspan="3"></td></tr></tfoot></table></div>
       <//>
@@ -615,7 +718,7 @@
     useG(); const s = S(); const c = ctx(); const st = s.settings; const C = L.compute(s); const ss = L.supplierSummary(s);
     const myDept = L.deptOf(c); const allLines = L.can(c, 'all_lines') || L.isAdmin(c);
     const [q, setQ] = useState(''); const [dept, setDept] = useState(() => (allLines || myDept === L.GUEST ? 'all' : myDept)); const [onlyBal, setOnlyBal] = useState(true); const [crit, setCrit] = useState(false);
-    const [closed, setClosed] = useState({}); const [addDlg, setAddDlg] = useState(false); const [groupBy, setGroupBy] = useState('line');
+    const [closed, setClosed] = useState({}); const [addDlg, setAddDlg] = useState(false); const [fxb, setFxb] = useState(null); const [groupBy, setGroupBy] = useState('line');
     const admin = L.isAdmin(c); const depts = [...G.data.departments].sort((a, b) => (a.sort || 0) - (b.sort || 0));
     const setResp = (x, v) => save('suppliers', { ...x, department_id: v || null }, 'responsible division: ' + x.name + ' → ' + (v ? deptName(v) : 'line default'));
     const rounds = L.payRounds(s); const payMap = {}; G.data.payments.forEach(p => { payMap[p.supplier_id + '|' + p.pay_date] = p; }); const paid = L.fixedPaid(s); const nPaid = Object.keys(paid).length;
@@ -638,6 +741,24 @@
     }
     const divCounts = rows => { const m = {}; rows.forEach(x => { const d = L.supplierDept(x, s.lineMap) || '_none'; m[d] = (m[d] || 0) + 1; }); return Object.entries(m).sort((p, q) => q[1] - p[1]); };
     const tot = { out: sum(sups, 'total_usd'), pl: sups.reduce((a, x) => a + (ss.planned[x.id] || 0), 0) };
+    const dsum = (() => {
+      const by = {}; G.data.suppliers.forEach(x => { if (paid[x.id]) return; const d0 = L.supplierDept(x, s.lineMap); const d = s.deptMap[d0] ? d0 : '_none'; (by[d] = by[d] || []).push(x); });
+      const list = depts.filter(d => by[d.id]).map(d => ({ id: d.id, name: d.name, rows: by[d.id] })); if (by._none) list.push({ id: '_none', name: 'No responsible division', rows: by._none });
+      return list.map(g0 => {
+        const g = { ...g0, rows: g0.rows.filter(x => +x.total_usd > 0.5 || ss.planned[x.id] || x.manual) };
+        let a92 = 0, at = 0; g.rows.forEach(x => { const ag = [x.age1, x.age2, x.age3, x.age4, x.age5].map(v => +v || 0); at += ag.reduce((p, q) => p + q, 0); a92 += ag[3] + ag[4]; });
+        const out = sum(g.rows, 'total_usd'), avg = sum(g.rows, 'avg_monthly_usd'), pl = g.rows.reduce((p, x) => p + (ss.planned[x.id] || 0), 0);
+        const n = g.rows.length;
+        const byDate = rounds.map(r => g.rows.reduce((p, x) => p + (+((payMap[x.id + '|' + r.date] || {}).amount_usd) || 0), 0));
+        return { ...g, out, avg, pl, n, byDate, o92: at ? a92 / at : 0, hasAge: at > 0 };
+      }).filter(g => g.n || g.pl);
+    })();
+    const fixSum = (() => {
+      if (!rounds.length) return null; const byDate = rounds.map(() => 0); let tot = 0;
+      C.rows.forEach(r => { if (!r.fix) return; tot += r.fix; let i = 0; rounds.forEach((rd, k) => { if (rd.date <= r.d) i = k; }); byDate[i] += r.fix; });
+      return tot ? { byDate, tot } : null;
+    })();
+    const canFixed = L.canView(c, 'fixed');
     const paidNote = nPaid ? html`<p class="small muted">${nPaid} supplier${nPaid > 1 ? 's are' : ' is'} paid through Fixed payments and not shown here (USD ${fmt(Object.keys(paid).reduce((a, id) => a + (+(s.supMap[id] || {}).total_usd || 0), 0))} outstanding) — see <a href="#paid-as-fixed">Suppliers paid as fixed</a>.</p>` : '';
     const lock = L.fixedLock(st) && !L.isAdmin(c);
     const setPay = async (sup, date, v) => {
@@ -651,7 +772,7 @@
       <header class="pg-head"><div><p class="eyebrow">Step 3 · Departments</p><h1>Supplier payments</h1><p class="lede">Each division plans payments for the suppliers it is responsible for (the Division column of the payables workbook; admins can change it). Type an amount in USD under a payment date; everyone sees the cash available update at once.</p>${paidNote}</div>
         <div class="head-act">${canAdd ? html`<button class="btn" onClick=${() => setAddDlg(true)}>+ Add a payee</button>` : ''}</div></header>
       ${lock ? html`<div class="banner warn"><div><b>Waiting for Finance.</b> Supplier payments open once Finance confirms the fixed payments (step 1). You can look through the list meanwhile.</div><a class="btn" href="#fixed">Fixed payments</a></div>` : ''}
-      <div class="roundstrip" aria-label="Cash available on each payment date">${rounds.map(r => { const a = C.availOn(r.date); return html`<div class=${'rchip' + (a != null && a < 0 ? ' bad' : '')}><span>${L.dow(r.date)} ${fmtDate(r.date)}</span><b>${a == null ? 'outside period' : fmt(a)}</b><small>${r.kind === 'receipt' ? 'after receipt ' + fmtDate(r.receipts[0].rdate) : r.kind === 'extra' ? 'extra date' : 'planned date'}</small></div>`; })}
+      <div class="roundstrip" aria-label="Cash available on each payment date">${rounds.map(r => { const a = C.availOn(r.date); return html`<div class=${'rchip' + (a != null && a < 0 ? ' bad' : '')}><span>${L.dow(r.date)} ${fmtDate(r.date)}</span><b>${a == null ? (r.past ? 'in opening balance' : 'outside period') : fmt(a)}</b><small>${r.past ? 'on or before the balance date' : r.kind === 'receipt' ? 'after receipt ' + fmtDate(r.receipts[0].rdate) : r.kind === 'extra' ? 'extra date' : 'planned date'}</small></div>`; })}
         ${!rounds.length ? html`<div class="muted">No payment dates yet — add expected receipts first.</div>` : ''}</div>
       <div class="toolbar">
         <input class="search" type="search" placeholder="Search supplier or vendor no." value=${q} onInput=${e => setQ(e.target.value)} />
@@ -661,8 +782,23 @@
         <label class="chk"><input type="checkbox" checked=${crit} onChange=${e => setCrit(e.target.checked)} /> Critical only</label>
         <span class="muted small">${sups.length} suppliers · outstanding USD ${fmt(tot.out)} · planned USD ${fmt(tot.pl)} · left USD ${fmt(tot.out - tot.pl)}</span>
       </div>
-      <div class="grid-wrap"><table class="tbl grid"><thead><tr><th class="stick">Supplier</th><th title=${admin ? 'You can change it here (admin)' : 'Set by an admin'}>Responsible</th><th class="r">Outstanding</th><th class="r">Avg / month</th><th class="r">Months</th><th>Ageing</th>
-        ${rounds.map(r => { const a = C.availOn(r.date); return html`<th class="r rnd"><div>${L.dow(r.date)} ${fmtDate(r.date)}</div><small class=${a != null && a < 0 ? 'neg' : ''}>avail ${a == null ? '—' : fmt(a)}</small></th>`; })}
+      <div class="grid-wrap"><table class="tbl grid"><thead>
+        ${fixSum ? html`<tr key="ds-fixed" class=${'dsum fx' + (dsum.length ? '' : ' last')} title=${'Fixed payments counted in the balance (' + (C.T.fixCut ? 'due by ' + fmtDate(C.T.fixCut, true) : 'whole period') + '), shown under the payment date they fall after — from that date until the next one; any before the first date are in the first column. Click a figure for the breakdown by category.'}
+          onClick=${() => setFxb({})}>
+          <td class="stick"><b>Fixed payments</b> <span class="muted small">${C.T.fixCut ? 'next ' + C.T.fixDays + ' days' : 'whole period'}${st.fixed_confirmed ? '' : ' · not confirmed'}</span></td>
+          <td><span class="muted small">Finance</span></td><td></td><td></td><td></td><td></td>
+          ${fixSum.byDate.map((v, i) => html`<td class=${'r' + (v ? ' fxv' : '')} onClick=${v ? e => { e.stopPropagation(); setFxb({ from: i ? rounds[i].date : null, to: i < rounds.length - 1 ? L.addDays(rounds[i + 1].date, -1) : null, label: 'Fixed payments under ' + L.dow(rounds[i].date) + ' ' + fmtDate(rounds[i].date) }); } : null}>${v ? fmt(v) : ''}</td>`)}
+          <td class="r fxv">${fmt(fixSum.tot)}</td><td></td></tr>` : ''}
+        ${dsum.map((g, i) => html`<tr key=${'ds-' + g.id} class=${'dsum' + (g.id === myDept ? ' mine' : '') + (dept === g.id ? ' on' : '') + (i === dsum.length - 1 ? ' last' : '')} title=${g.id === '_none' ? '' : dept === g.id ? 'Click to show all departments' : 'Click to show only ' + g.name}
+          onClick=${() => { if (g.id !== '_none') setDept(dept === g.id ? 'all' : g.id); }}>
+          <td class="stick"><b>${g.name}</b> <span class="muted small">${g.n} supplier${g.n === 1 ? '' : 's'}</span></td>
+          <td>${g.id === myDept ? html`<${Pill} k="mine">yours</${Pill}>` : ''}</td>
+          <td class="r">${fmt(g.out)}</td><td class="r">${g.avg ? fmt(g.avg) : '—'}</td><td class=${'r' + (g.avg && g.out / g.avg > 6 ? ' warnc' : '')}>${g.avg ? (g.out / g.avg).toFixed(1) : '—'}</td>
+          <td><small class=${g.o92 > 0.5 ? 'neg' : 'muted'}>${g.hasAge ? Math.round(g.o92 * 100) + '% > 92 d' : ''}</small></td>
+          ${g.byDate.map(v => html`<td class="r">${v ? fmt(v) : ''}</td>`)}
+          <td class="r">${fmt(g.pl)}</td><td class=${'r' + (g.out - g.pl < -0.5 ? ' neg' : '')}>${fmt(g.out - g.pl)}</td></tr>`)}
+        <tr><th class="stick">Supplier</th><th title=${admin ? 'You can change it here (admin)' : 'Set by an admin'}>Responsible</th><th class="r">Outstanding</th><th class="r">Avg / month</th><th class="r">Months</th><th>Ageing</th>
+        ${rounds.map(r => { const a = C.availOn(r.date); return html`<th class="r rnd"><div>${L.dow(r.date)} ${fmtDate(r.date)}</div><small class=${a != null && a < 0 ? 'neg' : ''}>${r.past ? 'before balance date' : 'avail ' + (a == null ? '—' : fmt(a))}</small></th>`; })}
         <th class="r">Planned</th><th class="r">Left</th></tr></thead>
         ${groups.map(({ l, rows }) => {
           const open = !closed[l.id]; const gp = rows.reduce((a, x) => a + (ss.planned[x.id] || 0), 0);
@@ -679,13 +815,13 @@
                 <td>${admin ? html`<${Sel} cls="resp" value=${x.department_id || ''} options=${[['', 'Line default (' + deptName((s.lineMap[x.line_id] || {}).department_id) + ')'], ...depts.map(d => [d.id, d.name])]} onChange=${v => setResp(x, v)} />` : html`<${Pill} k=${L.supplierDept(x, s.lineMap) === myDept ? 'mine' : ''}>${deptName(L.supplierDept(x, s.lineMap))}</${Pill}>`}</td>
                 <td class="r b">${fmt(x.total_usd)}</td><td class="r">${+x.avg_monthly_usd ? fmt(x.avg_monthly_usd) : '—'}</td><td class=${'r' + (months > 6 ? ' warnc' : '')}>${months == null ? '—' : months.toFixed(1)}</td>
                 <td><div class="agebar" title=${L.AGE_BANDS.map((b, i) => b + ': ' + fmt(ages[i])).join('\n') + '\nOver 92 d: ' + Math.round(o92 * 100) + '%'}>${ages.map((v, i) => html`<i class=${'a' + i} style=${'width:' + (at ? v / at * 100 : 0) + '%'}></i>`)}</div><small class=${o92 > 0.5 ? 'neg' : 'muted'}>${at ? Math.round(o92 * 100) + '% > 92 d' : ''}</small></td>
-                ${rounds.map(r => { const p = payMap[x.id + '|' + r.date]; return html`<td class="r cell"><${Num} value=${p && p.amount_usd} disabled=${!!why} title=${why ? 'Read only — ' + why : 'USD on ' + fmtDate(r.date, true)} dp=${0} onCommit=${v => setPay(x, r.date, v)} /></td>`; })}
+                ${rounds.map(r => { const p = payMap[x.id + '|' + r.date]; const w2 = why || (r.past ? 'on or before the bank balance date (' + fmtDate(C.T.asAt || L.addDays(C.T.start, -1), true) + '), so taken as already paid. Give it a later date if it is still to be paid' : ''); return html`<td class=${'r cell' + (r.past ? ' past' : '')}><${Num} value=${p && p.amount_usd} disabled=${!!w2} title=${w2 ? 'Read only — ' + w2 : 'USD on ' + fmtDate(r.date, true)} dp=${0} onCommit=${v => setPay(x, r.date, v)} /></td>`; })}
                 <td class="r b">${pl ? fmt(pl) : ''}</td><td class=${'r' + (over ? ' neg' : '')}>${fmt((+x.total_usd || 0) - pl)}</td></tr>`;
             }) : ''}</tbody>`;
         })}
         ${!groups.length ? html`<tbody><tr><td colspan=${8 + rounds.length} class="empty">No suppliers match.</td></tr></tbody>` : ''}
       </table></div>
-      ${addDlg ? html`<${AddPayee} onClose=${() => setAddDlg(false)} />` : ''}
+      ${fxb ? html`<${FixedBreakdown} ...${fxb} onClose=${() => setFxb(null)} />` : ''}${addDlg ? html`<${AddPayee} onClose=${() => setAddDlg(false)} />` : ''}
     </div>`;
   }
   function AddPayee({ onClose }) {

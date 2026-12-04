@@ -23,7 +23,7 @@ sql += ins('fixed_master', L.SCHEMA.fixed_master, masters);
 sql += ins('fixed', L.SCHEMA.fixed, seed.fixed);
 sql += ins('payments', L.SCHEMA.payments, seed.payments);
 const st = { ...seed.settings, company: 'Oceanpick' };
-sql += ins('settings', L.SCHEMA.settings.filter(c => !['fixed_confirmed_by', 'fixed_confirmed_at', 'opening_as_at'].includes(c)), [st]);
+sql += ins('settings', L.SCHEMA.settings.filter(c => !['fixed_confirmed_by', 'fixed_confirmed_at', 'opening_as_at', 'opening_note'].includes(c)), [st]);
 sql += 'commit;\n';
 fs.writeFileSync(path.join(__dirname, '..', 'supabase', 'seed.sql'), sql);
 console.log('supabase/seed.sql written:', seed.suppliers.length, 'suppliers,', seed.receipts.length, 'receipts,', masters.length, 'recurring fixed,', seed.fixed.length, 'fixed lines,', seed.payments.length, 'payments');
